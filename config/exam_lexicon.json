@@ -9,10 +9,10 @@
   },
 
   "comparison_operators": {
-    "lte": ["(?:nobody|no\\s*one|none)\\s+(?:should|must|shall|can|may)\\s+(?:exceed|cross|go\\s+(?:above|beyond|over))", "(?:should|must|shall|will|do|does)?\\s*not\\s+exceed(?:ing)?", "at\\s+(?:the\\s+)?most", "no\\s+more\\s+than", "not\\s+more\\s+than", "up\\s*to", "not\\s+exceeding", "maximum\\s+(?:of\\s+)?", "max\\.?\\s+(?:of\\s+)?", "<=", "\u2264"],
-    "gte": ["at\\s+least", "not\\s+less\\s+than", "no\\s+(?:fewer|less)\\s+than", "minimum\\s+(?:of\\s+)?", "min\\.?\\s+(?:of\\s+)?", ">=", "\u2265"],
-    "lt": ["less\\s+than", "fewer\\s+than", "lower\\s+than", "lesser\\s+than", "smaller\\s+than", "under", "below", "<"],
-    "gt": ["more\\s+than", "greater\\s+than", "higher\\s+than", "over", "above", "exceeding", "beyond", ">"],
+    "lte": ["(?:nobody|no\\s*one|none)\\s+(?:should|must|shall|can|may)\\s+(?:exceed|cross|go\\s+(?:above|beyond|over))", "(?:should|must|shall|will|do|does)?\\s*not\\s+exceed(?:ing)?", "at\\s+(?:the\\s+)?most", "no\\s+more\\s+th[ae]n", "not\\s+more\\s+th[ae]n", "up\\s*to", "not\\s+exceeding", "maximum\\s+(?:of\\s+)?", "max\\.?\\s+(?:of\\s+)?", "<=", "\u2264"],
+    "gte": ["at\\s+least", "not\\s+less\\s+th[ae]n", "no\\s+(?:fewer|less)\\s+th[ae]n", "minimum\\s+(?:of\\s+)?", "min\\.?\\s+(?:of\\s+)?", ">=", "\u2265"],
+    "lt": ["less\\s+th[ae]n", "fewer\\s+th[ae]n", "lower\\s+th[ae]n", "lesser\\s+th[ae]n", "smaller\\s+th[ae]n", "under", "below", "<"],
+    "gt": ["more\\s+th[ae]n", "greater\\s+th[ae]n", "higher\\s+th[ae]n", "over", "above", "exceeding", "beyond", ">"],
     "eq": ["exactly", "equal\\s+to", "equals?", "precisely", "=="]
   },
   "postfix_operators": {
@@ -87,6 +87,9 @@
     "(?:no|avoid)\\s+(?:double|two|multiple|repeat)\\s+(?:dut(?:y|ies)|shifts?)\\s+(?:on|in|per)\\s+(?:the\\s+)?(?:same\\s+)?day",
     "same\\s+day\\s+(?:duty\\s+)?(?:repeat|twice|double)"
   ],
+  "day_scope": ["same\\s+day", "one\\s+day", "a\\s+day", "per\\s+day", "each\\s+day", "every\\s+day", "single\\s+day", "in\\s+a\\s+day", "on\\s+the\\s+day", "daily", "(?:\\w+\\s+)?day\\s+itself"],
+  "day_limit_cues": ["no", "not", "never", "nobody", "no\\s*one", "none", "avoid", "without", "only", "just", "single", "limit\\w*", "cannot", "can'?t", "shouldn'?t", "mustn'?t", "don'?t", "do\\s+not", "prevent", "at\\s+most", "maximum", "max"],
+  "day_repeat_cues": ["two", "2", "twice", "double", "both", "multiple", "more\\s+than\\s+one", "repeat\\w*", "again", "second", "another", "same\\s+(?:faculty|teacher|person|member)", "once", "one\\s+(?:dut(?:y|ies)|shift|session|time)", "dut(?:y|ies)\\s+(?:more\\s+than|again)", "back[- ]to[- ]back"],
   "no_simultaneous": [
     "(?:nobody|no\\s*one|none|no\\s+(?:faculty|teacher|member|staff)s?|a\\s+(?:faculty|teacher)\\s+(?:should|must)\\s+not)\\s+(?:should|must|shall|can|may|will|is\\s+to)?\\s*(?:not\\s+)?(?:be\\s+)?(?:assigned|placed|allotted|allocated|given|put|posted|in|on\\s+duty)\\s*(?:to|in|at)?\\s*(?:multiple|more\\s+than\\s+one|two|different|several|overlapping|two\\s+different)\\s+(?:rooms?|halls?|places?|venues?|duties)",
     "(?:no|avoid)\\s+(?:overlap\\w*|clash\\w*|double[- ]?book\\w*|simultaneous)\\s+(?:duty|duties|assignments?|allocations?)?",

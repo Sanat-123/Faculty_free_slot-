@@ -593,6 +593,27 @@ def parse_room_count(text: str) -> Optional[int]:
     return None
 
 
+def parse_day_limit(text: str) -> Optional[int]:
+    """
+    A cap on duties per person per day, read by its PARTS - a "same day / per day" scope, a limiting word and a
+    repeat word - so any wording works: "no two faculties on the same day", "nobody repeats a duty on the same day",
+    "only once per day".  Returns the cap (1 unless a number is stated) or None.
+    """
+
+    word = lambda key: re.compile(r"(?<![\w'])" + lx.alternation(key) + r"(?![\w])", re.I)
+    scope, limit, repeat = word("day_scope"), word("day_limit_cues"), word("day_repeat_cues")
+    num = lx.number_pattern()
+    for a, b in lx.sentence_spans(text):
+        sent = text[a:b]
+        # clauses inside a run-on message: look in a window around each day-scope phrase
+        for m in scope.finditer(sent):
+            win = sent[max(0, m.start() - 70):m.end() + 40]
+            if limit.search(win) and repeat.search(win):
+                n = re.search(rf"(?:at\s+most|max(?:imum)?(?:\s+of)?|not\s+more\s+than|no\s+more\s+than|up\s*to)\s*({num})\s*(?:dut\w*|shifts?|sessions?)", win, re.I)
+                return lx.to_number(n.group(1)) if n and lx.to_number(n.group(1)) else 1
+    return None
+
+
 def _first(patterns: Iterable[str], text: str) -> Optional["re.Match[str]"]:
     for pat in patterns:
         m = re.search(pat, text, re.I)
@@ -692,6 +713,8 @@ def parse_exam_request(text: str, today: date, year_hint: Optional[int] = None,
             re.search(r"not\s+more\s+than\s+once\s+(?:a|per)\s+day", low) or \
             _first(lx.lexicon().get("same_day_cap", []), low):
         req.max_per_day = 1
+    if req.max_per_day is None:
+        req.max_per_day = parse_day_limit(text)
     scrub = low if not dayc else low[:dayc.start()] + " " * (dayc.end() - dayc.start()) + low[dayc.end():]
     rule, rule_spans = duty_rules.parse_duty_rules(text)          # "who have a duty count less than 12" is NOT a per-exam cap
     if rule:

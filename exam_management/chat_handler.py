@@ -476,7 +476,8 @@ class ExamManagementHandler:
             notes.append(f"Duty counts: you mentioned '{req.duty_rule['period']}', but recorded duties carry no dates, so all recorded "
                          "duties were counted.")
         opts["request"] = req.to_json()
-        name = req.name or (f"{req.exam_type.title()} examination" if req.exam_type else "Examination") + f" {dates[0]:%d %b} - {dates[-1]:%d %b %Y}"
+        span = f"{dates[0]:%d %b %Y}" if len(dates) == 1 else f"{dates[0]:%d %b} - {dates[-1]:%d %b %Y}"
+        name = req.name or (f"{req.exam_type.title()} examination" if req.exam_type else "Examination") + f" {span}"
         spec = SessionSpec(name=name, dates=dates, shifts=req.shifts, per_room=req.per_room, rooms=req.rooms,
                            room_count=req.room_count, min_duties=req.min_duties, max_duties=req.max_duties,
                            classes_suspended=req.classes_suspended, options=opts)

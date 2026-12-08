@@ -334,12 +334,38 @@ class RequestUnderstanding:
         cues = lx.compiled("constraint_cues")
         for a, b in lx.sentence_spans(text):
             sent = text[a:b].strip()
+            residual = self._residual(req, sent)
+            if residual:                       # part of a sentence that WAS understood, but a requirement in it was not
+                req.unmapped.extend(residual)
+                continue
             if not cues.search(sent):
                 continue
             if self._accounted(req, sent):
                 continue
             req.unmapped.append(sent)
         req.unmapped = list(dict.fromkeys(req.unmapped))
+
+    def _residual(self, req: ExamRequest, sent: str) -> List[str]:
+        """
+        Signals of a duty-count or per-day requirement that no reader turned into a rule.  A sentence being
+        "understood" for other reasons (dates, rooms ...) must not hide them - a lost requirement is reported.
+        """
+
+        out: List[str] = []
+        nouns = lx.alternation("duty_nouns")
+        if req.duty_rule is None and not req.duty_priority:
+            ops = "|".join(p for v in lx.lexicon().get("comparison_operators", {}).values() for p in v)
+            m = re.search(rf"(?:{nouns})[^.;]{{0,40}}?(?:{ops})\s*\w+|(?:{ops})\s*\w+\s*(?:{nouns})", sent, re.I)
+            if m and not (req.min_duties is not None or req.max_duties is not None):
+                out.append(sent[max(0, m.start() - 15):m.end() + 15].strip())
+        if req.max_per_day is None:
+            for m in lx.compiled("day_scope").finditer(sent):
+                win = sent[max(0, m.start() - 70):m.end() + 40]
+                if re.search(r"\b(?:dut(?:y|ies)|faculty|faculties|teachers?)\b", win, re.I) and \
+                        re.search(r"\b(?:no|not|never|nobody|only|avoid|limit\w*)\b", win, re.I):
+                    out.append(win.strip())
+                    break
+        return out
 
     def _accounted(self, req: ExamRequest, sent: str) -> bool:
         probe = nlu.parse_exam_request(sent, self.today(), None, self.settings.default_year_window_days)

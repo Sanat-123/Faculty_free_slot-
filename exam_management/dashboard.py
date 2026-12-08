@@ -31,6 +31,12 @@ def long_date(iso: Any) -> str:
     return f"{d.day} {d:%B %Y}"
 
 
+def _num(x: Any) -> Any:
+    """16.0 -> 16 (counts are whole numbers; keep a decimal only when a duty sheet really has one)."""
+
+    return int(x) if float(x).is_integer() else round(float(x), 2)
+
+
 def date_summary(dates: List[str]) -> str:
     ds = sorted(date.fromisoformat(d) for d in dates)
     if not ds:
@@ -133,8 +139,8 @@ def build(service, aid: int, req: Optional[ExamRequest] = None, notes: Optional[
     counts = rb.counts(aid)
     assigned = sorted((c for c in counts if c["new"] > 0), key=lambda c: (-c["new"], c["name"]))
     dist = {"headers": ["Faculty", "Department", "Previous duties", "New duties", "Total duties"],
-            "rows": [[c["name"], c["department"] if c["department"] != "—" else "Unknown", c["historical"] + c["committed"],
-                      c["new"], c["combined"]] for c in assigned]}
+            "rows": [[c["name"], c["department"] if c["department"] != "—" else "Unknown", _num(c["historical"] + c["committed"]),
+                      c["new"], _num(c["combined"])] for c in assigned]}
     others = [c for c in counts if c["new"] == 0]
     rank = {"Excluded": 0, "Unavailable": 1, "Ineligible": 2, "Unverified": 3, "Eligible": 4}
     others.sort(key=lambda c: (rank.get(c["status"], 5), c["name"]))

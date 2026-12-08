@@ -215,3 +215,53 @@ def test_model_fills_gaps_but_never_overrides_the_rule_reader(bot):
     req = bot._parse_req(text)
     apply_payload(req, good(room_count=12, per_room=2, semesters=[5]), text, TODAY, None, ExamSettings())
     assert req.per_room == 3 and "llm_per_room" in req.ambiguous
+
+
+# ------------------------------------------------------------------------------------ typos, run-on messages, silent drops
+USER_MESSAGE = ("assign exam duty on {d}/11/2026 time slot 9 to 12 and 1to 4 no two faculties on the same day i want {r} rooms and "
+                "{n} faculties in each room assign only {dept} faculties duty count less then {k} regular classes are suspended")
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_a_run_on_message_without_punctuation_and_with_typos(bot, seed):
+    rng = random.Random(500 + seed)
+    d, r, n, k = rng.randint(10, 28), rng.randint(2, 40), rng.randint(1, 4), rng.randint(2, 30)
+    dept = rng.choice(["civil", "mechanical", "electrical"])
+    req = bot._parse_req(USER_MESSAGE.format(d=d, r=r, n=n, dept=dept, k=k))
+    assert req.explicit_dates == [date(2026, 11, d)]
+    assert [(s["start"], s["end"]) for s in req.shifts] == [("09:00", "12:00"), ("13:00", "16:00")]
+    assert (req.room_count, req.per_room) == (r, n)
+    assert req.max_per_day == 1 and req.classes_suspended is True
+    assert req.duty_rule["op"] == "lt" and req.duty_rule["value"] == float(k)
+    assert req.dept_include == [dept.capitalize()]
+    assert not req.unmapped
+
+
+DAY_LIMIT_WORDINGS = ["no two faculties on the same day", "no faculties should repeat their duty on same day",
+                      "nobody should have two duties on the same day", "each faculty only once per day",
+                      "a teacher must not get duty again on the same day", "don't give anyone a second duty in a day"]
+
+
+@pytest.mark.parametrize("wording", DAY_LIMIT_WORDINGS)
+def test_same_day_limit_is_understood_in_any_wording(wording):
+    assert nlu.parse_exam_request("Exam on 20 December 9 to 12. " + wording, TODAY).max_per_day == 1
+
+
+@pytest.mark.parametrize("text", ["Exam on 30 November, shifts in a day are two", "assign duties on the same day for everyone",
+                                  "exam on 20 november 9 to 12, 5 rooms"])
+def test_same_day_limit_is_not_invented(text):
+    assert nlu.parse_exam_request(text, TODAY).max_per_day is None
+
+
+@pytest.mark.parametrize("op", ["less then", "lesser than", "fewer then", "under", "below"])
+def test_duty_operators_tolerate_the_then_than_typo(op):
+    rule, _ = duty_rules.parse_duty_rules(f"faculty with duty count {op} 12")
+    assert rule and (rule.op, rule.value) == ("lt", 12.0)
+
+
+def test_a_duty_requirement_that_cannot_be_read_is_reported_not_dropped(bot):
+    r = bot.handle("Exam on 20 December 9 to 12, 5 rooms, 2 per room, regular classes are suspended. "
+                   "Assign faculty with duty count under a dozen.")
+    d = bot.consume_dashboard()
+    assert d is not None
+    assert any(c["status"] == "Not verified" and "Your condition" in c["check"] and "under a dozen" in c["check"] for c in d["validation"])

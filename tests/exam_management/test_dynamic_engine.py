@@ -325,3 +325,23 @@ def test_lexicon_holds_language_only():
     json.loads(text)
     for forbidden in ("Computer", "Mechanical", "Civil", "Electronics", "Sharma", "Room 1"):
         assert forbidden not in text
+
+
+def test_the_exact_coordinator_message_is_obeyed_end_to_end(college):
+    """Same-day limit + duty-count rule written as one unpunctuated message with a typo ("then")."""
+
+    c = college
+    limit = 6
+    c.bot.handle("assign exam duty on 10/11/2026 time slot 9 to 12 and 1to 4 no two faculties on the same day i want 6 rooms and "
+                 f"2 faculties in each room assign only mechanical faculties duty count less then {limit} regular classes are suspended")
+    d = c.bot.consume_dashboard()
+    aid = c.bot._latest_alloc()["id"]
+    duties = c.bot.repo.duties(aid)
+    assert duties and {x["exam_date"] for x in duties} == {"2026-11-10"}
+    assert max(Counter(x["faculty_id"] for x in duties).values()) == 1          # nobody twice on the day
+    assert all(prior(c, x["faculty"]) < limit for x in duties)
+    assert all(x["department"] == "Mechanical" for x in duties)
+    checks = {x["check"]: x["status"] for x in d["validation"]}
+    assert checks["At most 1 duty per person per day"] == "Passed" and checks["Duty-count condition"] == "Passed"
+    assert all(isinstance(r[2], int) for r in d["duty_distribution"]["rows"])      # whole numbers, not 16.0
+    assert d["title"].endswith("10 Nov 2026") and " - " not in d["title"].split("Examination")[1]
