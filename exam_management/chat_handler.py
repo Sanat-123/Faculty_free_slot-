@@ -471,10 +471,19 @@ class ExamManagementHandler:
         scope = und.resolve_scope(req, self.catalog or und.NoClasses())
         if req.classes_suspended is False and scope.classes:
             opts["suspended_classes"] = scope.classes
+            opts["suspended_scope"] = {"semesters": list(req.semesters), "years": list(req.years)}
         notes += scope.notes
         if req.duty_rule and (req.duty_rule.get("period") not in (None, "all recorded duties")):
             notes.append(f"Duty counts: you mentioned '{req.duty_rule['period']}', but recorded duties carry no dates, so all recorded "
                          "duties were counted.")
+        for note in (self._repair_note(), self._name_match_note()):
+            if note:
+                notes.append(note)
+        if req.unmapped:
+            notes.append("NOT APPLIED - I could not turn these words into a rule, so the roster ignores them: "
+                         + " / ".join(f"\"{u}\"" for u in req.unmapped)
+                         + ". Rephrase them (for example 'no faculty on both shifts' or 'faculty with duty count below 20') "
+                           "and I will regenerate.")
         opts["request"] = req.to_json()
         span = f"{dates[0]:%d %b %Y}" if len(dates) == 1 else f"{dates[0]:%d %b} - {dates[-1]:%d %b %Y}"
         name = req.name or (f"{req.exam_type.title()} examination" if req.exam_type else "Examination") + f" {span}"
@@ -491,12 +500,90 @@ class ExamManagementHandler:
         applied = self._apply_pending(sid)
         seed = re.search(r"\bseed\s*(?:=|:|of)?\s*(\d+)", text.lower())
         outcome = self.svc.generate(sid, seed=int(seed.group(1)) if seed else None)
+        outcome = self._fill_with_unverified_if_short(sid, outcome, seed, notes)
         sess = self.repo.session(sid)
         if sess["options"].get("rooms_generated"):
             tpl = self.settings.room_label_template
             notes.append(f"You gave a room count, so rooms are labelled {tpl.format(n=1)}..{tpl.format(n='N')}. "
                          f"Give real room names in a new request if you want them (list the room names in your request).")
         return self._present(outcome, notes + applied, first=True, req=req)
+
+    def _repair_note(self) -> str:
+        fixed = getattr(self.svc, "last_repair", None) or {}
+        parts = []
+        if fixed.get("reactivated"):
+            parts.append(f"{len(fixed['reactivated'])} faculty who are on the imported directory had been switched off by an "
+                         "earlier run and were switched back on: " + ", ".join(sorted(fixed["reactivated"])[:80]))
+        if fixed.get("departments_restored"):
+            parts.append(f"{len(fixed['departments_restored'])} faculty had their directory department restored (it had been "
+                         "replaced by a label guessed from the timetable)")
+        return " | ".join(parts)
+
+    def _name_match_note(self) -> str:
+        """Which timetable spellings were matched to directory people automatically, and which match nobody."""
+        try:
+            from .name_matching import build_index
+            tt = self.svc.timetable
+            names = sorted(tt.known_names()) if hasattr(tt, "known_names") else []
+            if not names:
+                return ""
+            rep = build_index(self.repo, names, self.svc.settings, only_roster=True).report(names)
+        except Exception:
+            return ""
+        parts = []
+        linked = rep["fuzzy"] + rep["alias"]          # saved links resolve as "alias" on later runs
+        if linked:
+            parts.append("Timetable names matched to directory people by similar spelling or a saved link (please glance over): "
+                         + "; ".join(f"{a} = {b}" for a, b in linked))
+        if rep["ambiguous"]:
+            parts.append("Timetable names that could be several directory people (all treated as busy): "
+                         + "; ".join(f"{a} = {b}" for a, b in rep["ambiguous"]))
+        if rep["none"]:
+            parts.append("Timetable teachers not on the faculty directory (cannot be allocated): "
+                         + ", ".join(a for a, _ in rep["none"]))
+        return " | ".join(parts)
+
+    def _unverified_only(self, sid: int) -> set:
+        """Faculty whose ONLY obstacle is a missing teaching timetable (every other rule would let them serve)."""
+        try:
+            matrix = self.svc.eligibility.evaluate(sid)
+            codes = ("unverified",)            # a missing TIMETABLE only; an unknown DEPARTMENT is never guessed
+            return {fid for (fid, _), vs in matrix.verdicts.items()
+                    if any(v.code in codes for v in vs) and not any(v.code not in codes for v in vs)}
+        except Exception:
+            return set()
+
+    def _fill_with_unverified_if_short(self, sid: int, outcome, seed, notes: List[str]):
+        """
+        Policy ``fill_if_short``: faculty with a verified timetable are used first.  Only when seats are still empty AND
+        faculty are being held back solely for lack of a timetable, generate again allowing them, and say so plainly.
+        """
+
+        if self.settings.unverified_faculty_policy != "fill_if_short" or outcome.status not in ("partial", "infeasible"):
+            return outcome
+        sess = self.repo.session(sid)
+        opts = dict(sess["options"])
+        if opts.get("allow_unverified"):
+            return outcome
+        parked = self._unverified_only(sid)
+        if not parked:
+            return outcome
+        before = len(self.repo.unfilled(outcome.allocation_id)) if outcome.allocation_id else None
+        opts["allow_unverified"] = True
+        opts["unverified_fallback"] = True
+        self.repo.update_session(sid, options=opts)
+        again = self.svc.generate(sid, seed=int(seed.group(1)) if seed else None)
+        used = [d for d in self.repo.duties(again.allocation_id) if d["faculty_id"] in parked] if again.allocation_id else []
+        left = len(self.repo.unfilled(again.allocation_id)) if again.allocation_id else None
+        names = sorted({d["faculty"] for d in used})
+        notes.append(
+            f"Faculty with a verified teaching timetable could not fill every seat{'' if before is None else f' ({before} seats empty)'}, "
+            f"so I also used {len({d['faculty_id'] for d in used})} faculty whose timetable is NOT on record - a teaching clash "
+            f"cannot be ruled out for them"
+            + (": " + ", ".join(names) if names else " (see the validation report for their names)")
+            + ". Please check them, or upload their timetable and ask me to regenerate."
+            + ("" if not left else f" {left} seats are still empty because no other eligible faculty remain."))
+        return again
 
     def _carry_rules(self, old: int, new: int) -> None:
         """A modified request keeps the exclusions, department rules and priorities already given for it."""
@@ -518,7 +605,7 @@ class ExamManagementHandler:
     # ---------------------------------------------------------- follow-up changes
     _STRUCTURAL = ("semesters", "years", "student_departments", "dept_include", "dept_exclude", "shifts", "rooms", "room_count",
                    "explicit_dates", "start", "duty_rule", "duty_priority", "avoid_teaching", "exam_type", "class_names",
-                   "all_faculty_departments", "college_wide")
+                   "all_faculty_departments", "college_wide", "allow_unverified")
 
     def _modify_request(self, text: str, low: str) -> Optional[str]:
         """
@@ -673,7 +760,14 @@ class ExamManagementHandler:
         if outcome.status == "unchanged":
             return "\n".join(outcome.notes)
         try:
-            self.last_dashboard = dash.build(self.svc, aid, req or self.last_request, [n for n in notes if n])
+            kept = [n for n in notes if n]
+            try:                                # keep the notes with the session so the exported PDF/Excel shows them too
+                sid_now = self.repo.allocation(aid)["session_id"]
+                sess_now = self.repo.session(sid_now)
+                self.repo.update_session(sid_now, options={**sess_now["options"], "report_notes": kept})
+            except Exception:
+                pass
+            self.last_dashboard = dash.build(self.svc, aid, req or self.last_request, kept)
             self.last_dashboard["headline"] = self._headline(self.last_dashboard)
         except Exception as error:             # the chat text below is still complete without it
             print(f"dashboard unavailable: {error}")
@@ -725,6 +819,19 @@ class ExamManagementHandler:
         s = self.repo.session(a["session_id"])
         tips = ["Reduce invigilators per room or the number of rooms.",
                 "Restore some excluded/unavailable faculty (say 'show exclusions' to review them)."]
+        try:
+            matrix = self.svc.eligibility.evaluate(a["session_id"])
+            parked = {fid for (fid, _), vs in matrix.verdicts.items() if any(v.code in ("unverified", "unverified_dept") for v in vs)
+                      and not any(v.code not in ("unverified", "unverified_dept") for v in vs)}
+        except Exception:
+            parked = set()
+        if parked and not s["options"].get("allow_unverified"):
+            tips.insert(0, f"{len(parked)} faculty were left out ONLY because no teaching timetable is on record for them, so a "
+                           "teaching clash cannot be ruled out. Say *include faculty whose timetable is missing* to use them "
+                           "(the validation report will list each of them as 'Not verified'), or upload their timetable.")
+        if s["options"].get("max_per_day"):
+            tips.append(f"Allow more than {s['options']['max_per_day']} duty per person per day "
+                        "(your 'one duty per person per day' limit means each seat needs a different person).")
         if s["max_duties"] is not None:
             tips.insert(0, f"Raise the maximum duties per faculty (now {s['max_duties']}).")
         if s["options"].get("prohibit_consecutive"):

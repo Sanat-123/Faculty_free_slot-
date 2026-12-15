@@ -22,7 +22,7 @@
   "cap_language_operators": ["lte", "gte"],
   "cap_language_cues": ["each", "per\\s+(?:faculty|person|teacher|member|invigilator)", "every\\s+(?:faculty|teacher|member)", "in\\s+(?:this|the)\\s+(?:exam|examination|session)", "during\\s+(?:this|the)\\s+(?:exam|examination)"],
 
-  "duty_nouns": ["duty\\s+count", "duty\\s+counts", "duty\\s+total", "duty\\s+score", "(?:invigilation|examination|exam)\\s+dut(?:y|ies)", "(?:invigilation|examination|exam)\\s+count", "dut(?:y|ies)"],
+  "duty_nouns": ["duty\\s+count", "duty\\s+counts", "duty\\s+total", "duty\\s+score", "(?:invigilation|examination|exam)\\s+dut(?:y|ies)", "(?:invigilation|examination|exam)\\s+count", "dut(?:y|ies)", "(?:faculty|faculties|teacher|teachers|staff|invigilator|invigilators|member|members)\\s+(?:duty\\s+)?(?:count|total|score)s?"],
   "holder_cues": ["who\\s+(?:have|has|had|did|do|done|performed|completed|carried)", "(?:having|with|having\\s+done|performed|completed|done|has|have|had)", "whose", "those\\s+(?:with|having)", "already"],
   "projected_cues": ["in\\s+total", "total\\s+(?:of\\s+)?dut", "after\\s+(?:this|the)\\s+(?:allocation|exam|assignment)", "including\\s+(?:this|the)", "(?:should|must|shall|will)\\s+not\\s+(?:exceed|cross|go\\s+(?:above|beyond|over))", "not\\s+to\\s+exceed", "cap(?:ped)?\\s+at", "nobody\\s+should\\s+(?:exceed|cross)"],
   "period_phrases": {
@@ -85,7 +85,11 @@
     "(?:only\\s+)?one\\s+(?:exam(?:ination)?\\s+)?(?:dut(?:y|ies)|shift|session)\\s+(?:per|a|each|in\\s+a|on\\s+a)\\s+day",
     "(?:not|never)\\s+(?:more\\s+than\\s+)?(?:once|twice)\\s+(?:a|per|in\\s+a)\\s+day",
     "(?:no|avoid)\\s+(?:double|two|multiple|repeat)\\s+(?:dut(?:y|ies)|shifts?)\\s+(?:on|in|per)\\s+(?:the\\s+)?(?:same\\s+)?day",
-    "same\\s+day\\s+(?:duty\\s+)?(?:repeat|twice|double)"
+    "same\\s+day\\s+(?:duty\\s+)?(?:repeat|twice|double)",
+    "(?:nobody|no\\s*one|none|no\\s+(?:faculty|faculties|teachers?|staff|members?|invigilators?|persons?))\\s+(?:\\w+\\s+){0,4}?both\\s+(?:of\\s+)?(?:the\\s+)?(?:slots?|shifts?|sessions?|sittings?)",
+    "(?:not|never)\\s+(?:\\w+\\s+){0,3}?(?:in\\s+|on\\s+|for\\s+|to\\s+)?both\\s+(?:of\\s+)?(?:the\\s+)?(?:slots?|shifts?|sessions?|sittings?)",
+    "(?:only|just)\\s+(?:one|1)\\s+(?:slot|shift|session|sitting)\\s+(?:per|for\\s+each|to\\s+each)\\s+(?:faculty|teacher|person|member|invigilator)",
+    "(?:avoid|prevent|stop)\\s+(?:\\w+\\s+){0,4}?(?:in|on|for)\\s+both\\s+(?:of\\s+)?(?:the\\s+)?(?:slots?|shifts?|sessions?)"
   ],
   "day_scope": ["same\\s+day", "one\\s+day", "a\\s+day", "per\\s+day", "each\\s+day", "every\\s+day", "single\\s+day", "in\\s+a\\s+day", "on\\s+the\\s+day", "daily", "(?:\\w+\\s+)?day\\s+itself"],
   "day_limit_cues": ["no", "not", "never", "nobody", "no\\s*one", "none", "avoid", "without", "only", "just", "single", "limit\\w*", "cannot", "can'?t", "shouldn'?t", "mustn'?t", "don'?t", "do\\s+not", "prevent", "at\\s+most", "maximum", "max"],
@@ -97,7 +101,21 @@
   ],
   "no_consecutive": ["(?:no|never|prohibit\\w*|forbid\\w*|strictly\\s+no|avoid|don'?t\\s+(?:give|assign)|do\\s+not\\s+(?:give|assign|allow)|must\\s+not\\s+(?:have|get|receive|be\\s+given)|not\\s+allow(?:ed)?)\\s+(?:any\\s+)?(?:\\w+\\s+)?(?:back[- ]to[- ]back|consecutive|continuous)\\s*(?:days?|dut(?:y|ies)|shifts?)?"],
 
-  "constraint_cues": ["should", "must", "nobody", "no\\s*one", "avoid", "don'?t", "do\\s+not", "never", "only", "except", "without", "ensure", "make\\s+sure", "prefer\\w*", "ideally", "not\\s+allowed", "cannot", "can'?t", "at\\s+least", "at\\s+most", "no\\s+more\\s+than", "limit\\w*", "restrict\\w*", "exclude", "include"],
+  "clause_breakers": ["\\band\\b", ",", ";", "\\bbut\\b", "\\balso\\b", "\\bplus\\b", "\\bi\\s+(?:want|need|require|would\\s+like)\\b", "\\b(?:assign|allocate|allot|arrange|prepare|generate)\\b"],
+  "suspension_negative": [
+    "(?:not|never)\\s+(?:being\\s+|been\\s+)?(?:suspended|cancel\\w+|stopped|closed|off|dropped)",
+    "(?:no|without)\\s+(?:class\\s+)?suspension",
+    "(?:continu\\w+|running|going\\s+on|as\\s+usual|as\\s+normal|held\\s+as\\s+usual|taking\\s+place)"
+  ],
+  "suspension_positive": [
+    "(?:are|is|were|will\\s+be|being|remain\\w*)?\\s*(?:suspended|cancel+ed|stopped|closed|off|dropped|not\\s+held)",
+    "(?:suspend\\w*|cancel\\w*|stop\\w*)",
+    "no\\s+(?:regular\\s+)?(?:classes|lectures|teaching)"
+  ],
+  "suspension_global_words": ["regular", "all", "every", "everything", "normal", "usual", "whole", "entire", "college", "institute", "campus"],
+  "class_nouns": ["classes", "class", "lectures?", "lessons?", "teaching", "sessions?", "periods?", "timetable"],
+  "suspension_breakers": [";", "\\bbut\\b", "\\bwhile\\b", "\\bwhereas\\b", "\\bhowever\\b", "\\bi\\s+(?:want|need|require|would\\s+like)\\b", "\\b(?:assign|allocate|allot|arrange|prepare|generate)\\b"],
+  "constraint_cues": ["should", "must", "nobody", "no\\s*one", "avoid", "don'?t", "do\\s+not", "never", "only", "except", "without", "ensure", "make\\s+sure", "prefer\\w*", "ideally", "not\\s+allowed", "cannot", "can'?t", "at\\s+least", "at\\s+most", "no\\s+more\\s+than", "limit\\w*", "restrict\\w*", "exclude", "include", "no\\s+(?:faculty|faculties|teachers?|staff|members?|invigilators?|professors?)", "not\\s+(?:more|both|twice|repeat\\w*|in\\s+both)", "(?:less|fewer|lower|more|greater|higher)\\s+th[ae]n\\s+(?:\\d|[a-z]+\\s+(?:dut|count))"],
 
   "shift_name_words": ["morning", "forenoon", "fore-noon", "afternoon", "evening", "noon", "first\\s+(?:shift|session|half|slot)", "second\\s+(?:shift|session|half|slot)", "third\\s+(?:shift|session|slot)", "shift\\s*[-#]?\\s*(?:\\d+|[ivx]+)", "session\\s*[-#]?\\s*(?:\\d+|[ivx]+)"],
   "shift_count_words": "(\\d{1,2}|one|two|three|four|five|six)[\\s-]*(?:shifts?|sessions?|slots?|sittings?)\\s*(?:per\\s+day|a\\s+day|daily|each\\s+day|every\\s+day)?",

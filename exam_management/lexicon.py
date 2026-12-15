@@ -72,6 +72,23 @@ def to_number(token: str) -> int | None:
     return number_words().get(t)
 
 
+def clause_spans(text: str, key: str = "clause_breakers"):
+    """
+    [(start, end)] of each CLAUSE of `text`: it is cut at the joiners listed under ``clause_breakers`` in the lexicon
+    (\"and\", commas, \"i want\", \"assign\" ...).  A coordinator often types one run-on message with no punctuation;
+    judging it clause by clause stops one understood clause (dates, rooms) from hiding another that was not.
+    """
+
+    pat = alternation(key)
+    spans, prev = [], 0
+    if lexicon().get(key):
+        for m in re.finditer(pat, text, re.I):
+            spans.append((prev, m.start()))
+            prev = m.end()
+    spans.append((prev, len(text)))
+    return [(a, b) for a, b in spans if text[a:b].strip()]
+
+
 _TITLES = {"dr", "prof", "professor", "mr", "mrs", "ms", "miss", "sir", "madam", "shri", "smt", "er", "ar", "doctor",
            "a.m", "p.m", "am", "pm", "no", "approx", "vs", "etc", "sr", "jr"}
 

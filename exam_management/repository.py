@@ -47,7 +47,7 @@ class Repository:
 
     # ---------------------------------------------------------- faculty
     def sync_faculty(self, records: Iterable[Tuple[str, str]], source: str = "roster",
-                     deactivate_missing: bool = False) -> Dict[str, int]:
+                     deactivate_missing: bool = False, name_match: Optional[Dict[str, float]] = None) -> Dict[str, int]:
         """Upsert the roster.  Never deletes; optionally deactivates absent people."""
 
         added = updated = 0
@@ -61,18 +61,32 @@ class Repository:
             from .importer import load_columns, strip_titles
             titles = load_columns().get("titles", [])
             aliases = {r["alias_norm"]: r["faculty_id"] for r in self.conn.execute("SELECT * FROM exm_faculty_alias")}
+        records = list(records)
+        roster_index = None
+        if authoritative:
+            # a typo-tolerant view of the imported roster: "Dr. Jon Smyth" IS "JOHN SMITH", not a stranger
+            from .name_matching import NameIndex
+            roster = [(r["id"], r["name"]) for r in self.conn.execute(
+                "SELECT id, name FROM exm_faculty WHERE source LIKE 'import:%' AND record_status NOT IN ('merged')")]
+            roster_index = NameIndex(roster, [str(n) for n, _ in records], titles,
+                                     {k: v for k, v in aliases.items()}, **(name_match or {}))
         with transaction(self.conn):
             for name, dept in records:
                 name = " ".join(str(name).split())
                 if not name:
                     continue
                 seen.add(name)
-                row = self.conn.execute("SELECT id, department, active, record_status FROM exm_faculty WHERE name=?",
-                                        (name,)).fetchone()
+                row = self.conn.execute("SELECT id, department, active, record_status, employee_code FROM exm_faculty "
+                                        "WHERE name=?", (name,)).fetchone()
                 if row is not None and row["record_status"] in ("needs_verification", "merged"):
                     continue                                # parked / merged by the administrator: the sync never revives it
                 if row is None and authoritative:
                     fid = aliases.get(strip_titles(name, titles))
+                    if fid is None and roster_index is not None:
+                        ids, how = roster_index.resolve(name)
+                        if how in ("exact", "alias") or (how == "fuzzy" and len(ids) == 1):
+                            continue                        # a spelling variant of ONE person already on the roster
+                        # ambiguous / unknown: parked below for an administrator, never guessed
                     if fid is not None:
                         continue                            # already on the roster under another spelling
                 if row is not None:
@@ -86,14 +100,17 @@ class Repository:
                         "VALUES (?,?,?,?,?,?,?)", (name, norm_name(name), dept or "", 0 if authoritative else 1, source,
                                                    now(), "needs_verification" if authoritative else "verified"))
                     added += 1
-                elif (row["department"] or "") != (dept or "") or not row["active"]:
+                elif (dept and not row["employee_code"] and (row["department"] or "") != dept) or not row["active"]:
+                    # a person on the imported directory keeps the directory's department: a label guessed from
+                    # class codes in the timetable must never replace it
+                    keep = row["department"] if row["employee_code"] else (dept or row["department"] or "")
                     self.conn.execute(
                         "UPDATE exm_faculty SET department=?, active=1, updated_at=? WHERE id=?",
-                        (dept or "", now(), row["id"]))
+                        (keep or "", now(), row["id"]))
                     updated += 1
             if deactivate_missing:
-                for r in self.conn.execute("SELECT id,name FROM exm_faculty WHERE active=1 AND source=?",
-                                           (source,)).fetchall():
+                for r in self.conn.execute("SELECT id,name FROM exm_faculty WHERE active=1 AND source=? "
+                                           "AND employee_code IS NULL", (source,)).fetchall():
                     if r["name"] not in seen:
                         self.conn.execute("UPDATE exm_faculty SET active=0, updated_at=? WHERE id=?",
                                           (now(), r["id"]))
@@ -112,7 +129,7 @@ class Repository:
             return []
         rows = [dict(r) for r in self.conn.execute(
             "SELECT id,name,department FROM exm_faculty WHERE active=1 AND source NOT LIKE 'import:%' "
-            "AND record_status NOT IN ('accepted','merged')")]
+            "AND employee_code IS NULL AND record_status NOT IN ('accepted','merged')")]   # a coded person IS on the roster
         for r in rows:
             self.conn.execute("UPDATE exm_faculty SET active=0, record_status='needs_verification', updated_at=? WHERE id=?",
                               (now(), r["id"]))

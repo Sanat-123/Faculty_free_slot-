@@ -86,7 +86,17 @@ class ExamSettings:
     default_classes_suspended: Optional[bool] = None   # administrator default; None = ask when nothing else decides
     duty_rule_default_basis: str = "previous"      # "who have a duty count < N" judges the count BEFORE this allocation
     named_shifts: Dict[str, Tuple[str, str]] = field(default_factory=dict)   # {"morning": ("09:30","12:30")} - none by default
-    unverified_faculty_policy: str = "exclude"     # no timetable on record: "exclude" (never assume free) or "allow"
+    # No teaching timetable on record for a faculty member:
+    #   "exclude"       never assume free
+    #   "allow"         treat as free (flagged "Not verified" in validation)
+    #   "fill_if_short" use faculty with a verified timetable first; ONLY if seats stay empty, also use the unverified ones
+    #                   and name every one of them in the roster notes and the validation report
+    # Timetable spelling vs directory spelling of the same person ("Dr. Jon Smyth" / "JOHN SMITH").
+    teaching_overlap_minutes: int = 1        # a class overlapping an exam shift by this many minutes is a clash
+    name_match_threshold: float = 0.85       # minimum confidence to treat two spellings as one person
+    name_match_margin: float = 0.04          # the best candidate must beat the runner-up by this much, else AMBIGUOUS
+    name_match_token_floor: float = 0.86     # per-word similarity needed to forgive a typo inside a word
+    unverified_faculty_policy: str = "fill_if_short"
     own_all_allocation_requests: bool = False      # True: this engine handles EVERY allocation request (no imported roster needed)
     use_llm_extraction: bool = True                # used only when ANTHROPIC_API_KEY is set
     large_operation_threshold: int = 5     # bulk ops above this need confirmation

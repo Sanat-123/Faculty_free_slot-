@@ -31,7 +31,7 @@ def build_exam_management(model_getter: Callable, branch_getter: Callable,
         svc = ExamService(
             path,
             directory=ProjectDirectory(model_getter, branch_getter, real_faculty_getter),
-            timetable=ProjectTimetable(model_getter, buffer),
+            timetable=ProjectTimetable(model_getter, buffer, settings.teaching_overlap_minutes),
             history=ProjectHistory(history_store_getter) if history_store_getter else None,
             settings=settings,
         )

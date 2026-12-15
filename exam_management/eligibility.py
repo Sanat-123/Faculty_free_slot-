@@ -188,6 +188,13 @@ class EligibilityEngine:
         confirmed = {r["alias_norm"]: r["faculty_id"] for r in self.repo.conn.execute(
             "SELECT alias_norm, faculty_id FROM exm_faculty_alias WHERE source LIKE 'confirmed%'")}
 
+        from .name_matching import build_index
+        try:
+            tt_names = list(self.timetable.known_names()) if hasattr(self.timetable, "known_names") else []
+        except Exception:
+            tt_names = []
+        index = build_index(self.repo, tt_names, self.settings)
+
         def ids_for(name: str) -> Set[int]:
             exact = by_name.get(name)
             if exact in active_ids:
@@ -196,6 +203,8 @@ class EligibilityEngine:
             found = set(by_key.get(key, ()))
             if key in confirmed and confirmed[key] in active_ids:
                 found.add(confirmed[key])
+            if not found:                       # a different SPELLING of someone on the roster (typo, dropped middle name)
+                found |= {i for i in index.ids_for(name) if i in active_ids}
             return found
 
         def busy_ids(slot: SlotInfo) -> Set[int]:
@@ -214,7 +223,7 @@ class EligibilityEngine:
         # people the timetable has NO data for are unverified for teaching - never assumed free
         known_ids: Optional[Set[int]] = None
         if check_timetable and hasattr(self.timetable, "known_names") and not opts.get("allow_unverified") \
-                and self.settings.unverified_faculty_policy == "exclude":
+                and self.settings.unverified_faculty_policy in ("exclude", "fill_if_short"):
             known_ids = set()
             for n in self.timetable.known_names():
                 known_ids |= ids_for(n)

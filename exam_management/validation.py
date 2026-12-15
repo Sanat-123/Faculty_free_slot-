@@ -81,25 +81,41 @@ def validate_allocation(service, aid: int) -> List[Check]:
         from .importer import load_columns
         titles = load_columns().get("titles", [])
         stopped = set(opts.get("suspended_classes") or [])
-        cache: Dict[Tuple[date, str, str], Set[str]] = {}
+        cache: Dict[Tuple[date, str, str], Set[int]] = {}
         clashes, unknown = [], set()
-        known = {_plain(n, titles) for n in tt.known_names()} if hasattr(tt, "known_names") else None
+        from .name_matching import build_index
+        tt_names = list(tt.known_names()) if hasattr(tt, "known_names") else []
+        index = build_index(repo, tt_names, service.settings)
+
+        def ids_of(n: str) -> Set[int]:
+            plain_key = _plain(n, titles)
+            hit = {f_id for f_id, nm in names.items() if _plain(nm, titles) == plain_key}
+            return hit or index.ids_for(n)
+
+        known_ids = None
+        if hasattr(tt, "known_names"):
+            known_ids = set()
+            for n in tt_names:
+                known_ids |= ids_of(n)
         for fid, rows in by_fac.items():
-            me = _plain(names[fid], titles)
-            if known is not None and me not in known:
+            if known_ids is not None and fid not in known_ids:
                 unknown.add(names[fid])
             for s, d in rows:
                 key = (s.exam_date, s.start, s.end)
                 if key not in cache:
                     got = tt.busy_outside(*key, stopped) if stopped and hasattr(tt, "busy_outside") else tt.busy(*key)
-                    cache[key] = {_plain(n, titles) for n in got}
-                if me in cache[key]:
+                    ids: Set[int] = set()
+                    for n in got:
+                        ids |= ids_of(n)
+                    cache[key] = ids
+                if fid in cache[key]:
                     clashes.append(f"{names[fid]} on {s.exam_date:%d %b} {s.shift_label}")
         if clashes:
             out.append(Check("Teaching timetable conflicts", FAILED, "; ".join(clashes[:5])))
         elif unknown:
             out.append(Check("Teaching timetable conflicts", NOT_VERIFIED,
-                             f"{len(unknown)} assigned faculty have no timetable on record, so a clash cannot be ruled out"))
+                             f"{len(unknown)} assigned faculty have no timetable on record, so a clash cannot be ruled out - "
+                             "please check: " + ", ".join(sorted(unknown))))
         else:
             scope = f" (classes taking the examination are not counted: {len(stopped)})" if stopped else ""
             out.append(Check("Teaching timetable conflicts", PASSED, f"every assigned faculty member's timetable checked{scope}"))
@@ -212,6 +228,11 @@ def validate_allocation(service, aid: int) -> List[Check]:
     for text in (opts.get("request") or {}).get("unmapped", []):
         out.append(Check("Your condition: " + (text if len(text) < 70 else text[:67] + "..."), NOT_VERIFIED,
                          "this requirement was not understood well enough to apply or check automatically"))
+    # 10. a check that compared nothing has not "passed" - say so instead of implying the roster was verified
+    if not duties:
+        for c in out:
+            if c.status == PASSED and not c.check.lower().startswith("every room"):
+                c.status, c.detail = NA, "no duties are assigned, so there was nothing to check"
     return out
 
 

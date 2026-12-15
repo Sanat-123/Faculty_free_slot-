@@ -710,8 +710,17 @@ def _unfilled_records(problem: Problem, assign: Dict[int, List[int]],
                 bits.append(f"{len(at_max)} eligible faculty already reached the maximum duty limit")
             if clash:
                 bits.append(f"{len(clash)} are on duty in an overlapping slot")
-            if rest:
-                bits.append(f"{len(rest)} were left out by a rule (consecutive-duty / per-day limit)")
+            day_cap = problem.max_per_day
+            same_day = []
+            if day_cap:
+                day_of = {x.index: x.exam_date for x in problem.slots}
+                same_day = [f for f in rest if sum(1 for o, ids in assign.items()
+                                                   if day_of.get(o) == day_of.get(sl.index) and f in ids) >= day_cap]
+            if same_day:
+                bits.append(f"{len(same_day)} already have {day_cap} duty/duties on this day (per-day limit of {day_cap} per person)")
+            others = len(rest) - len(same_day)
+            if others > 0:
+                bits.append(f"{others} were left out by another rule (consecutive-day / rest-day / duty-count limit)")
             why = (f"{len(elig)} eligible but {sl.required} required: " + "; ".join(bits) + ".")
         for r, st in missing:
             out.append({"exam_date": sl.exam_date.isoformat(), "shift_id": sl.shift_id, "room": r,

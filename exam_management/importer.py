@@ -597,6 +597,98 @@ class Importer:
                     unmatched.append(n)
         return {"linked": linked, "needs_confirmation": suggest, "unmatched": unmatched}
 
+    def repair_roster(self) -> Dict[str, Any]:
+        """
+        Put the people of the imported directory back in order, whatever happened to the database before.
+
+        A person on the directory carries an employee code.  Such a person is therefore never "unverified": if an
+        older run parked or switched them off, they are switched back on; and a department that a timetable sync
+        replaced by a label guessed from class codes is restored from the directory's own department, which the
+        importer wrote to the audit log when it adopted the record.  Administrator corrections (department overrides)
+        always win.  Idempotent - a second call changes nothing.  (Importing the same file again is a no-op, so this is
+        the only way a damaged database can be put right.)
+        """
+
+        revived, restored = [], []
+        with transaction(self.conn):
+            for r in [dict(x) for x in self.conn.execute(
+                    "SELECT id,name,department FROM exm_faculty WHERE employee_code IS NOT NULL AND active=0 "
+                    "AND record_status='needs_verification'")]:
+                self.conn.execute(
+                    "UPDATE exm_faculty SET active=1, updated_at=?, "
+                    "record_status=CASE WHEN COALESCE(department,'')<>'' THEN 'verified' ELSE record_status END, "
+                    "source=CASE WHEN source LIKE 'import:%' THEN source ELSE 'import:repaired' END WHERE id=?",
+                    (now(), r["id"]))
+                self.repo.audit("faculty_reactivated", "faculty", r["id"], {"reason": "on the imported directory"},
+                                actor=self.actor)
+                revived.append(r["name"])
+            # the directory's department for every adopted person = the LAST department the importer recorded for them
+            wanted: Dict[int, str] = {}
+            for a in self.conn.execute("SELECT entity_id, details FROM exm_audit WHERE action='faculty_changed' ORDER BY id"):
+                try:
+                    to = json.loads(a["details"]).get("changes", {}).get("department", {}).get("to")
+                except Exception:
+                    to = None
+                if to and a["entity_id"] is not None:
+                    wanted[int(a["entity_id"])] = to
+            overridden = {r["faculty_id"] for r in self.conn.execute("SELECT faculty_id FROM exm_dept_override")}
+            for fid, dept in wanted.items():
+                row = self.conn.execute("SELECT name,department FROM exm_faculty WHERE id=? AND employee_code IS NOT NULL",
+                                        (fid,)).fetchone()
+                if row and fid not in overridden and (row["department"] or "") != dept:
+                    self.conn.execute("UPDATE exm_faculty SET department=?, updated_at=? WHERE id=?", (dept, now(), fid))
+                    restored.append({"name": row["name"], "from": row["department"], "to": dept})
+            if restored:
+                self.repo.audit("departments_restored", "faculty", None, {"count": len(restored)}, actor=self.actor)
+        return {"reactivated": revived, "departments_restored": restored}
+
+    def auto_link_timetable_names(self, names: Iterable[str], settings=None) -> Dict[str, Any]:
+        """
+        Link every timetable spelling that is CONFIDENTLY one roster person (typo, dropped middle name, reordered words),
+        remember it as an automatic alias, and merge any stale duplicate record an older run parked for it.
+        Idempotent: running it again changes nothing.  Ambiguous or unmatched names are only REPORTED - never guessed.
+        """
+
+        from .name_matching import build_index
+        names = [str(n) for n in names if str(n).strip()]
+        index = build_index(self.repo, names, settings, only_roster=True)
+        roster_ids = {pid for pid, _ in index.people}
+        titles = self.cfg.get("titles", [])
+        linked, merged, ambiguous, unmatched = [], 0, [], []
+        with transaction(self.conn):
+            for n in names:
+                ids, how = index.resolve(n)
+                if how == "fuzzy" and len(ids) == 1:
+                    fid = next(iter(ids))
+                    key = strip_titles(n, titles)
+                    cur = self.conn.execute("INSERT OR IGNORE INTO exm_faculty_alias(alias_norm,faculty_id,source,created_at) "
+                                            "VALUES (?,?,?,?)", (key, fid, "auto: name match", now()))
+                    if cur.rowcount:
+                        linked.append({"timetable_name": n, "person": next(nm for pid, nm in index.people if pid == fid)})
+                elif how == "ambiguous":
+                    ambiguous.append({"timetable_name": n, "candidates": sorted(nm for pid, nm in index.people if pid in ids)})
+                elif how == "none":
+                    unmatched.append(n)
+            # a parked record made by an older run under a timetable spelling that is really a roster person
+            for r in [dict(x) for x in self.conn.execute(
+                    "SELECT id,name FROM exm_faculty WHERE record_status='needs_verification' AND employee_code IS NULL")]:
+                ids = {i for i in index.ids_for(r["name"]) if i in roster_ids and i != r["id"]}
+                if len(ids) == 1:
+                    self.conn.execute("UPDATE exm_faculty SET active=0, record_status='merged', updated_at=? WHERE id=?",
+                                      (now(), r["id"]))
+                    merged += 1
+                    self.repo.audit("alias_auto_merged", "faculty", next(iter(ids)),
+                                    {"alias": r["name"], "merged_record": r["id"]}, actor=self.actor)
+            # roster people (they carry an employee code) switched off by an older timetable sync: switch them back on
+            revived = [dict(x) for x in self.conn.execute(
+                "SELECT id,name FROM exm_faculty WHERE active=0 AND employee_code IS NOT NULL AND source LIKE 'import:%' "
+                "AND record_status NOT IN ('merged','needs_verification')")]
+            for r in revived:
+                self.conn.execute("UPDATE exm_faculty SET active=1, updated_at=? WHERE id=?", (now(), r["id"]))
+                self.repo.audit("faculty_reactivated", "faculty", r["id"], {"reason": "on the imported roster"}, actor=self.actor)
+        return {"linked": linked, "merged_duplicates": merged, "ambiguous": ambiguous, "unmatched": unmatched,
+                "reactivated": [r["name"] for r in revived]}
+
     # ----------------------------------------------- verification of unlisted names
     def unverified(self) -> List[Dict[str, Any]]:
         """Records that came from a timetable but are not on the imported roster (parked, not eligible)."""

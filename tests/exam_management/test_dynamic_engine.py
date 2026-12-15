@@ -63,7 +63,7 @@ def college(tmp_path):
     sem3, sem5 = mech[:4], mech[4:8]
     table = {n: [(WEEKDAY, "09:00", "12:00", "3M")] for n in sem3}
     table.update({n: [(WEEKDAY, "09:00", "12:00", "5M")] for n in sem5})
-    w = World(tmp_path / "e.db", rows, settings=FAST.with_overrides(own_all_allocation_requests=True), timetable=ClassTT(table))
+    w = World(tmp_path / "e.db", rows, settings=FAST.with_overrides(own_all_allocation_requests=True, unverified_faculty_policy="exclude"), timetable=ClassTT(table))
     bot = ExamManagementHandler(w.svc, lambda: TODAY, catalog=Catalog({"3M": ("Mechanical", 3), "5M": ("Mechanical", 5)}))
     return type("C", (), {"w": w, "bot": bot, "sem3": sem3, "sem5": sem5, "rows": rows, "mech": mech})()
 

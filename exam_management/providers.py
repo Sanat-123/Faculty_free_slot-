@@ -110,22 +110,37 @@ class ProjectTimetable:
       known_names()                            who the timetable has any data for (everyone else is UNVERIFIED, not free)
     """
 
-    def __init__(self, model_getter: Callable, buffer_minutes: int = 0):
+    def __init__(self, model_getter: Callable, buffer_minutes: int = 0, min_overlap_minutes: int = 1):
         self.model_getter = model_getter
         self.buffer = buffer_minutes
+        self.min_overlap = max(1, int(min_overlap_minutes))
 
     def busy(self, on: date, start: str, end: str) -> Set[str]:
         return self.busy_outside(on, start, end, ())
 
+    def _teaching_slots(self, model, s: int, e: int) -> List[int]:
+        """
+        Every teaching period that overlaps the exam [s, e] by at least `min_overlap` minutes.  (The model's own
+        `slots_overlapping` answers "who is free 9 to 11?" and ignores a class that overlaps by less than half - for
+        invigilation a class running until 9:15 IS a clash with a 9:00 start.)  The periods are read from the
+        timetable itself, so any bell schedule works.
+        """
+        out = []
+        for slot, info in (getattr(model, "slot_info", None) or {}).items():
+            a, b = info.get("start"), info.get("end")
+            if a is not None and b is not None and min(b, e) - max(a, s) >= self.min_overlap:
+                out.append(slot)
+        return sorted(out) or list(model.slots_overlapping(s, e))
+
     def busy_outside(self, on: date, start: str, end: str, suspended: Iterable[str]) -> Set[str]:
         model = self.model_getter()
-        day = on.strftime("%A")
+        day = on.strftime("%A").lower()                  # the model keys its days in lower case
         s, e = _minutes(start) - self.buffer, _minutes(end) + self.buffer
         stopped = {str(c).strip() for c in suspended}
         busy: Set[str] = set()
-        for slot in model.slots_overlapping(s, e):
+        for slot in self._teaching_slots(model, s, e):
             if not stopped:
-                busy |= set(model.busy_faculty(day, slot))
+                busy |= set(model.busy_faculty(day, slot)) | set(model.busy_faculty(day.title(), slot))
                 continue
             for ev in model.cell_events.get((day.lower(), slot), []):
                 if ev.get("teacher") in model.faculty_set and str(ev.get("class_name", "")).strip() not in stopped:

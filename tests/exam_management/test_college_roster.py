@@ -486,12 +486,13 @@ def test_timetable_directory_never_duplicates_or_deactivates_the_imported_roster
 def test_confirmed_alias_merges_a_variant_spelling(tmp_path):
     from exam_management.providers import StaticDirectory
     rows = roster_rows({"CS": 3})
-    svc = ExamService(str(tmp_path / "al.db"), directory=StaticDirectory([("Dr. Persn001 Surname001", "CS")]), settings=FAST)
+    svc = ExamService(str(tmp_path / "al.db"), directory=StaticDirectory([("Dr. Persn001 Surname001", "CS")]),
+                      settings=FAST.with_overrides(name_match_threshold=1.01))   # automatic matching OFF: manual path
     svc.importer.import_probe(svc.importer.probe(write_csv(tmp_path / "r.csv", HDR, rows)))
     svc.sync_roster()
     stray = svc.importer.unverified()[0]
     sugg = svc.importer.link_timetable_names([stray["name"]])
-    assert sugg["needs_confirmation"] and sugg["linked"] == 0           # near-match is suggested, never auto-applied
+    assert sugg["needs_confirmation"] and sugg["linked"] == 0           # with automatic matching switched off a near-match is only suggested
     target = [f for f in svc.repo.faculty_all() if f["name"].startswith("Person001")][0]
     assert svc.importer.confirm_alias(stray["id"], target["id"])["status"] == "linked"
     svc.sync_roster()
@@ -846,21 +847,27 @@ def test_dates_are_never_mistaken_for_clock_times(sentence, days, shifts):
     assert got == days and [(s["start"], s["end"]) for s in r.shifts] == shifts
 
 
-def _world_with_unlisted(tmp_path, busy=None):
+def _world_with_unlisted(tmp_path, busy=None, settings=FAST):
     from exam_management.providers import StaticDirectory, StaticTimetable
     rows = roster_rows({"CS": 4, "Other": 4})
     rows[0][1] = "ZENOBIA QUILLFEATHER"                                   # how the roster spells him
     tt_names = [("Dr. Zeno Bia Quillfeather", "CS"), ("Dr. Mamta Nobody", "CS")] + [("Dr. " + r[1], "CS") for r in rows[1:4]]
     svc = ExamService(str(tmp_path / "w.db"), directory=StaticDirectory(tt_names),
-                      timetable=StaticTimetable(busy or {}), settings=FAST)
+                      timetable=StaticTimetable(busy or {}), settings=settings)
     svc.sync_roster()
     svc.importer.import_probe(svc.importer.probe(write_csv(tmp_path / "r.csv", HDR, rows)))
     svc.sync_roster()
     return svc, rows
 
 
-def test_chat_lists_links_and_accepts_unlisted_names_with_confirmation(tmp_path):
+def test_by_default_only_a_genuine_stranger_is_left_for_the_administrator(tmp_path):
     svc, rows = _world_with_unlisted(tmp_path)
+    left = [u["name"] for u in svc.importer.unverified()]
+    assert left == ["Dr. Mamta Nobody"]                     # the spelling variant was linked; the stranger was not guessed
+
+
+def test_chat_lists_links_and_accepts_unlisted_names_with_confirmation(tmp_path):
+    svc, rows = _world_with_unlisted(tmp_path, settings=FAST.with_overrides(name_match_threshold=1.01))
     bot = ExamManagementHandler(svc, lambda: date(2026, 11, 9))
     r = bot.handle("show unverified faculty")
     assert "Zeno Bia Quillfeather" in r and "ZENOBIA QUILLFEATHER" in r and "Mamta Nobody" in r and "no close match" in r
@@ -876,8 +883,9 @@ def test_chat_lists_links_and_accepts_unlisted_names_with_confirmation(tmp_path)
 
 
 def test_a_confirmed_link_makes_the_timetable_clash_count(tmp_path):
+    """With automatic matching OFF an administrator must confirm the variant before his class counts."""
     busy = {"wednesday": [("Dr. Zeno Bia Quillfeather", "09:00", "12:00")]}      # timetable spelling
-    svc, rows = _world_with_unlisted(tmp_path, busy)
+    svc, rows = _world_with_unlisted(tmp_path, busy, FAST.with_overrides(name_match_threshold=1.01))
     start = date(2026, 11, 11)                                                # a Wednesday
     sid = svc.create_session(SessionSpec("T", [start], SHIFT, per_room=2, room_count=2, classes_suspended=False))
     person = [f for f in svc.repo.faculty_all() if f["name"] == "ZENOBIA QUILLFEATHER"][0]
@@ -887,6 +895,16 @@ def test_a_confirmed_link_makes_the_timetable_clash_count(tmp_path):
     svc.importer.confirm_alias(stray["id"], person["id"])
     m = svc.eligibility.evaluate(sid)
     assert not m.eligible_slots(person["id"])                                 # after: his class counts as a clash
+
+
+def test_a_variant_spelling_is_linked_automatically_so_his_class_counts(tmp_path):
+    """Default settings: 'Zeno Bia' and 'ZENOBIA' are the same person - no administrator step is needed."""
+    busy = {"wednesday": [("Dr. Zeno Bia Quillfeather", "09:00", "12:00")]}
+    svc, rows = _world_with_unlisted(tmp_path, busy)
+    sid = svc.create_session(SessionSpec("T", [date(2026, 11, 11)], SHIFT, per_room=2, room_count=2, classes_suspended=False))
+    person = [f for f in svc.repo.faculty_all() if f["name"] == "ZENOBIA QUILLFEATHER"][0]
+    assert not svc.eligibility.evaluate(sid).eligible_slots(person["id"])
+    assert not [u for u in svc.importer.unverified() if "Bia" in u["name"]]    # not parked as a stranger either
 
 
 def test_ambiguous_spelling_treats_every_candidate_as_busy(tmp_path):

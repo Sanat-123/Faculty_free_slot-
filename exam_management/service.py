@@ -108,7 +108,25 @@ class ExamService:
     def sync_roster(self) -> Dict[str, int]:
         if self.directory is None:
             return {"added": 0, "updated": 0}
-        return self.repo.sync_faculty(self.directory.faculty(), source="roster", deactivate_missing=True)
+        out = self.repo.sync_faculty(self.directory.faculty(), source="roster", deactivate_missing=True,
+                                     name_match={"threshold": self.settings.name_match_threshold,
+                                                 "margin": self.settings.name_match_margin,
+                                                 "token_floor": self.settings.name_match_token_floor})
+        out["timetable_links"] = self.link_timetable()
+        return out
+
+    def link_timetable(self) -> Dict[str, Any]:
+        """Match the timetable's teacher spellings to roster people (confident matches only) and repair stale duplicates."""
+        known = getattr(self.timetable, "known_names", None)
+        try:
+            self.last_repair = self.importer.repair_roster()      # directory people back in order BEFORE names are linked
+        except Exception as error:
+            self.last_repair = {"reactivated": [], "departments_restored": [], "error": str(error)}
+        try:
+            # without a name list the repair of stale duplicate records (made by older runs) still happens
+            return self.importer.auto_link_timetable_names(known() if known is not None else [], self.settings)
+        except Exception as error:                      # never let name matching stop an allocation
+            return {"linked": [], "merged_duplicates": 0, "ambiguous": [], "unmatched": [], "error": str(error)}
 
     def sync_history(self, source: str = "duty_sheet") -> Dict[str, Any]:
         if self.history is None:

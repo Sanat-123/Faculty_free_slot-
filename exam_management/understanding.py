@@ -185,6 +185,80 @@ def parse_semesters(text: str) -> Tuple[List[int], List[Any]]:
     return sorted(sems), years
 
 
+# ---------------------------------------------------------------------------------------------- suspension
+@dataclass
+class SuspensionStatement:
+    """One statement about regular classes: "<who> are suspended" / "<who> keep running"."""
+
+    suspended: bool                 # True = the classes stop, False = they carry on
+    sems: List[int]                 # semesters the statement is ABOUT (empty = not limited to a semester)
+    years: List[Any]
+    is_global: bool                 # "regular / all classes ..." - not limited to any semester or year
+    text: str
+
+
+def read_suspension(text: str) -> List[SuspensionStatement]:
+    """
+    Every statement about whether classes run, each tied to the semesters in ITS OWN subject phrase:
+    "regular classes are suspended" (all), "5th sem classes are suspended" (only semester 5),
+    "classes of 5th and 7th semester are off" (5 and 7), "classes are not suspended" (all run),
+    "5th sem classes are not suspended" (semester 5 keeps teaching).  Cue words come from the lexicon.
+    """
+
+    pos, neg = lx.compiled("suspension_positive"), lx.compiled("suspension_negative")
+    nouns = re.compile(r"\b" + lx.alternation("class_nouns") + r"\b", re.I)
+    sep = re.compile(r"\s*(?:\band\b|,|&)\s*", re.I)
+    out: List[SuspensionStatement] = []
+    for a, b in lx.clause_spans(text, "suspension_breakers"):
+        seg = text[a:b]
+        cues: List[Tuple[int, int, bool]] = []
+        for pat, suspended in ((neg, False), (pos, True)):           # negatives first: "not suspended" is not "suspended"
+            for m in pat.finditer(seg):
+                if m.group(0).strip() and not any(m.start() < e and s < m.end() for s, e, _ in cues):
+                    cues.append((m.start(), m.end(), suspended))
+        for cs, ce, suspended in sorted(cues):
+            left = seg[:cs]
+            cuts = [0] + [mm.end() for mm in sep.finditer(left)]
+            start = 0
+            for c in reversed(cuts):                                   # back to the nearest piece that names a class noun
+                start = c
+                if nouns.search(left[c:]):
+                    break
+            region = left[start:] + " " + seg[cs:ce]
+            right = seg[ce:ce + 60]
+            if re.match(r"\s*(?:for|of|in|on|during|from)\b", right, re.I):
+                region += " " + right
+            sems, years = parse_semesters(region)
+            if not (nouns.search(region) or sems or years):
+                continue
+            out.append(SuspensionStatement(suspended, sems, years, not (sems or years), region.strip()))
+    return out
+
+
+def apply_suspension(req: ExamRequest, text: str) -> None:
+    """
+    Turn the statements into the request fields:  classes_suspended = everything stops;  otherwise only the classes
+    of the semesters/years that were named stop (`req.semesters`/`req.years` become that scope) and everything else
+    keeps teaching.  A semester that is said to CONTINUE is taken out of the scope.
+    """
+
+    statements = read_suspension(text)
+    scoped_pos = [x for x in statements if x.suspended and not x.is_global]
+    scoped_neg = [x for x in statements if not x.suspended and not x.is_global]
+    if not (scoped_pos or scoped_neg):
+        return                                            # only general statements: the plain reader already handled them
+    global_pos = any(x.suspended and x.is_global for x in statements)
+    global_neg = any((not x.suspended) and x.is_global for x in statements)
+    req.classes_suspended = bool(global_pos and not global_neg)
+    req.mark("classes_suspended", SRC_USER)
+    pos_s = {s for x in scoped_pos for s in x.sems}
+    neg_s = {s for x in scoped_neg for s in x.sems} - pos_s
+    req.semesters = sorted((set(req.semesters) | pos_s) - neg_s)
+    pos_y = [y for x in scoped_pos for y in x.years]
+    neg_y = [y for x in scoped_neg for y in x.years if y not in pos_y]
+    req.years = [y for y in dict.fromkeys(list(req.years) + pos_y) if y not in neg_y]
+
+
 # ---------------------------------------------------------------------------------------------- departments
 def is_common_word(word: str) -> bool:
     """Ordinary vocabulary (ordinals, numbers, months, people-words, shift words ...) is never a department name."""
@@ -294,6 +368,7 @@ class RequestUnderstanding:
         elif req.duty_rule.get("basis") == "previous":
             pass
         req.semesters, req.years = parse_semesters(text)
+        apply_suspension(req, text)
         lowered = text.lower()
         if _college_wide(lowered):
             req.college_wide = True
@@ -334,15 +409,16 @@ class RequestUnderstanding:
         cues = lx.compiled("constraint_cues")
         for a, b in lx.sentence_spans(text):
             sent = text[a:b].strip()
-            residual = self._residual(req, sent)
-            if residual:                       # part of a sentence that WAS understood, but a requirement in it was not
-                req.unmapped.extend(residual)
-                continue
-            if not cues.search(sent):
-                continue
-            if self._accounted(req, sent):
-                continue
-            req.unmapped.append(sent)
+            req.unmapped.extend(self._residual(req, sent))   # a requirement signal no reader turned into a rule
+            # Judge CLAUSE by clause: in a run-on message one understood clause (a date, a room count) must not
+            # hide another that nobody understood ("no teacher in both slots", "faculty count less than 20").
+            for ca, cb in lx.clause_spans(sent):
+                clause = sent[ca:cb].strip(" .;:,-")
+                if not clause or not cues.search(clause) or self._accounted(req, clause):
+                    continue
+                if any(clause.lower() in u.lower() or u.lower() in clause.lower() for u in req.unmapped):
+                    continue                    # already reported by the residual check above
+                req.unmapped.append(clause)
         req.unmapped = list(dict.fromkeys(req.unmapped))
 
     def _residual(self, req: ExamRequest, sent: str) -> List[str]:

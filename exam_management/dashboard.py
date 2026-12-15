@@ -83,8 +83,13 @@ def understood(req: Optional[ExamRequest], session: Dict[str, Any], notes: List[
         add("Consecutive days", "not allowed", "prohibit_consecutive")
     susp = {1: "All regular classes suspended", 0: "Regular classes continue"}.get(session.get("classes_suspended"))
     if susp and opts.get("suspended_classes"):
-        susp = f"Classes taking the examination ({len(opts['suspended_classes'])}) suspended; all other classes keep teaching"
+        sc = opts.get("suspended_scope") or {}
+        who = ", ".join(
+            [f"semester {x}" for x in sc.get("semesters", [])] + [f"year {y}" for y in sc.get("years", [])]) or "the examined classes"
+        susp = f"Classes of {who} ({len(opts['suspended_classes'])} classes) suspended; all other classes keep teaching"
     add("Teaching", susp, "classes_suspended", SRC_INFERRED)
+    for u in r.unmapped:
+        rows.append({"item": "NOT UNDERSTOOD - not applied", "value": u, "source": "please rephrase this requirement"})
     for n in notes:
         rows.append({"item": "Note", "value": n, "source": ""})
     return rows
@@ -97,6 +102,8 @@ def build(service, aid: int, req: Optional[ExamRequest] = None, notes: Optional[
     sid = a["session_id"]
     session = repo.session(sid)
     opts = session.get("options") or {}
+    if notes is None:                       # an export rebuilds the report later: use the notes stored with the session
+        notes = list(opts.get("report_notes") or [])
     summ = rb.summary(aid)
     duties = repo.duties(aid)
     unf = repo.unfilled(aid)
@@ -150,6 +157,22 @@ def build(service, aid: int, req: Optional[ExamRequest] = None, notes: Optional[
                       ("Unverified" if c["status"] == "Unverified" else "Not eligible"),
                       "Eligible, but not needed - the seats were filled by faculty with fewer duties" if c["status"] == "Eligible"
                       else c["why"]] for c in others]}
+
+    # people the engine does NOT consider at all (inactive / parked records) are listed too - nobody silently vanishes
+    try:
+        for f in service.repo.faculty_all(active_only=False):
+            if f["active"] or f.get("record_status") == "merged":
+                continue
+            if f.get("employee_code"):
+                why = f"Faculty record is inactive (status: {f.get('record_status') or 'unknown'}) - not considered"
+                dept = f["department"] or "Unknown"
+            else:
+                why = ("Name found only in the teaching timetable and not on the faculty directory - cannot be allocated "
+                       "until it is verified or linked to a directory person")
+                dept = f["department"] or "Unknown"
+            elig["rows"].append([f["name"], dept, "Not eligible", why])
+    except Exception:
+        pass
 
     # ---- unfilled ------------------------------------------------------------------------------------------
     by_room: Dict[tuple, List[Dict[str, Any]]] = OrderedDict()
